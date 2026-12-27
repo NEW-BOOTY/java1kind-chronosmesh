@@ -1,0 +1,114 @@
+# Copyright © 2026 Devin B. Royal. All Rights Reserved.
+# ChronosMesh core (sidecar + verifier) runs with NO broker:
+#   podman compose up --build          # or: docker compose up --build
+# Optional metering broker (pick one) + billing consumer:
+#   BILLING_BROKER_ENABLED=true KAFKA_BROKERS=redpanda:9092 \
+#     podman compose --profile billing up --build
+#   podman compose --profile kafka up --build
+name: chronosmesh
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+
+services:
+  sidecar:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: Dockerfile.sidecar
+    environment:
+      CHRONOS_UDS_PATH: /run/chronos/sidecar.sock
+      CHRONOS_STATE_PATH: /var/lib/chronos/state.json
+      CHRONOS_PUBLIC_KEY_PATH: /run/chronos/public_key.hex
+      # Provide a real seed via your secret manager; unset = ephemeral key
+      # (local evaluation only — receipts will not verify after restart).
+      CHRONOS_SIGNING_KEY_SEED_HEX: "${CHRONOS_SIGNING_KEY_SEED_HEX:-}"
+      CHRONOS_SIGNER_KEY_ID: "${CHRONOS_SIGNER_KEY_ID:-sidecar-ed25519-v1}"
+      RUST_LOG: "${RUST_LOG:-info}"
+    volumes:
+      - chronos_sock:/run/chronos
+      - chronos_state:/var/lib/chronos
+    tmpfs: [/tmp]
+
+  verifier:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: Dockerfile.verifier
+    environment:
+      CHRONOS_HTTP_ADDR: 0.0.0.0:8080
+      # Register sidecar keys as {"tenant:key-id":"<hex public key>"}.
+      # The sidecar logs its public key and writes /run/chronos/public_key.hex.
+      CHRONOS_PUBLIC_KEYS_JSON: "${CHRONOS_PUBLIC_KEYS_JSON:-}"
+      CHRONOS_API_TOKEN: "${CHRONOS_API_TOKEN:-}"
+      CHRONOS_ALLOW_MIDSTREAM_JOIN: "${CHRONOS_ALLOW_MIDSTREAM_JOIN:-false}"
+      BILLING_BROKER_ENABLED: "${BILLING_BROKER_ENABLED:-false}"
+      KAFKA_BROKERS: "${KAFKA_BROKERS:-}"
+      KAFKA_BILLING_TOPIC: "${KAFKA_BILLING_TOPIC:-chronos.billing.events}"
+    ports:
+      # Localhost only by default; put a TLS reverse proxy in front to expose.
+      - "127.0.0.1:${CHRONOS_HTTP_PORT:-8080}:8080"
+    volumes:
+      - chronos_sock:/run/chronos:ro
+    tmpfs: [/tmp]
+    depends_on: [sidecar]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/verifier", "--healthcheck"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:latest
+    profiles: ["redpanda", "billing"]
+    command:
+      - redpanda start
+      - --smp 1
+      - --overprovisioned
+      - --node-id 0
+      - --kafka-addr PLAINTEXT://0.0.0.0:9092,OUTSIDE://0.0.0.0:19092
+      - --advertise-kafka-addr PLAINTEXT://redpanda:9092,OUTSIDE://localhost:19092
+    ports:
+      - "127.0.0.1:19092:19092"
+    restart: unless-stopped
+
+  kafka:
+    image: apache/kafka:latest
+    profiles: ["kafka"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    ports:
+      - "127.0.0.1:9092:9092"
+    restart: unless-stopped
+
+  billing-consumer:
+    <<: *hardening
+    build:
+      context: ./billing-consumer
+      dockerfile: Dockerfile
+    profiles: ["billing"]
+    environment:
+      KAFKA_BROKERS: "${KAFKA_BROKERS:-redpanda:9092}"
+      KAFKA_TOPIC: "${KAFKA_BILLING_TOPIC:-chronos.billing.events}"
+      KAFKA_GROUP_ID: "chronos-billing-meter-v1"
+      BILLING_DRY_RUN: "${BILLING_DRY_RUN:-true}"
+    tmpfs: [/tmp]
+    depends_on: [redpanda]
+
+volumes:
+  chronos_sock:
+  chronos_state:
+# Copyright © 2026 Devin B. Royal. All Rights Reserved.

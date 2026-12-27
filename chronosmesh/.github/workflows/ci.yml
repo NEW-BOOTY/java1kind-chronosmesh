@@ -1,0 +1,29 @@
+# Copyright © 2026 Devin B. Royal. All Rights Reserved.
+name: chronosmesh-ci
+on: [push, pull_request]
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python3 -m unittest discover -s tests -v
+      - run: python3 examples/demo.py
+      - run: python3 build_chronosmesh.py --out-dir /tmp/chronosmesh-check && python3 build_chronosmesh.py --out-dir /tmp/chronosmesh-check --check
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.23" }
+      - run: cd verifier && go vet ./... && go test ./...
+      - run: cd billing-consumer && go vet ./... && go build ./...
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cd chronos-sidecar && cargo test && cargo build --release
+# Copyright © 2026 Devin B. Royal. All Rights Reserved.

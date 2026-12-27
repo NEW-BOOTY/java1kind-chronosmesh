@@ -1,0 +1,8 @@
+# Copyright © 2026 Devin B. Royal. All Rights Reserved.
+.git
+.env
+*.sock
+state.json
+**/target
+**/__pycache__
+# Copyright © 2026 Devin B. Royal. All Rights Reserved.

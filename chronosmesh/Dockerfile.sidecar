@@ -1,0 +1,22 @@
+# Copyright © 2026 Devin B. Royal. All Rights Reserved.
+# ChronosMesh Rust sidecar — multi-stage, non-root, minimal runtime.
+FROM rust:1.83-bookworm AS build
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY proto ./proto
+COPY chronos-sidecar ./chronos-sidecar
+COPY LICENSE ./LICENSE
+WORKDIR /src/chronos-sidecar
+RUN cargo build --release --locked 2>/dev/null || cargo build --release
+
+FROM debian:bookworm-slim
+RUN groupadd --system chronos && useradd --system --gid chronos --no-create-home chronos \
+    && mkdir -p /run/chronos /var/lib/chronos \
+    && chown -R chronos:chronos /run/chronos /var/lib/chronos
+COPY --from=build /src/chronos-sidecar/target/release/chronos-sidecar /usr/local/bin/chronos-sidecar
+USER chronos
+ENV CHRONOS_UDS_PATH=/run/chronos/sidecar.sock \
+    CHRONOS_STATE_PATH=/var/lib/chronos/state.json
+ENTRYPOINT ["/usr/local/bin/chronos-sidecar"]
+# Copyright © 2026 Devin B. Royal. All Rights Reserved.

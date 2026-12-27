@@ -1,0 +1,10 @@
+# Copyright © 2026 Devin B. Royal. All Rights Reserved.
+.env
+*.sock
+state.json
+public_key.hex
+target/
+__pycache__/
+*.pyc
+/tmp/
+# Copyright © 2026 Devin B. Royal. All Rights Reserved.

@@ -1,0 +1,20 @@
+# Copyright © 2026 Devin B. Royal. All Rights Reserved.
+# ChronosMesh Go verifier — static binary, non-root, distroless-style runtime.
+FROM golang:1.23-bookworm AS build
+WORKDIR /src
+COPY verifier/go.mod verifier/go.sum* ./verifier/
+WORKDIR /src/verifier
+RUN go mod download
+WORKDIR /src
+COPY verifier ./verifier
+WORKDIR /src/verifier
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/verifier ./cmd/verifier
+
+FROM debian:bookworm-slim
+RUN groupadd --system chronos && useradd --system --gid chronos --no-create-home chronos
+COPY --from=build /out/verifier /usr/local/bin/verifier
+USER chronos
+ENV CHRONOS_HTTP_ADDR=0.0.0.0:8080
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/verifier"]
+# Copyright © 2026 Devin B. Royal. All Rights Reserved.

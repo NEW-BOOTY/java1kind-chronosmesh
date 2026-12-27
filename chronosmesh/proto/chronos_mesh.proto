@@ -1,0 +1,80 @@
+/* * Copyright © 2026 Devin B. Royal. * All Rights Reserved. */
+// ChronosMesh — Sovereign Proof-of-Execution Mesh
+// Canonical receipt hashing and signature rules: docs/ARCHITECTURE.md.
+// Raw payloads never leave the customer perimeter: only salted SHA-256
+// commitments (input_payload_hash / output_payload_hash) travel on the wire.
+syntax = "proto3";
+
+package chronos.mesh.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "chronosmesh/verifier/chronosmeshv1";
+
+service AttestationService {
+  // Local UDS call from host service to sidecar to seal an execution.
+  rpc SealExecution(ExecutionRequest) returns (ExecutionReceipt);
+
+  // Asynchronous stream of sealed receipts into a verification engine.
+  rpc StreamReceipts(stream ExecutionReceipt) returns (StreamAck);
+
+  // Third-party verification endpoint for B2B counterparties.
+  rpc VerifyReceipt(VerifyRequest) returns (VerifyResponse);
+}
+
+message ExecutionRequest {
+  string tenant_id = 1;
+  string workflow_id = 2;            // Links multi-step AI agent chains.
+  bytes prev_receipt_hash = 3;       // Optional client assertion of chain head;
+                                     // the sidecar is authoritative and rejects
+                                     // a mismatch (fork / stale-head guard).
+  bytes input_payload_hash = 4;      // Salted SHA-256 of request, exactly 32 bytes.
+  bytes output_payload_hash = 5;     // Salted SHA-256 of response, exactly 32 bytes.
+  map<string, string> metadata = 6;  // Non-sensitive tags (model_id, tool_name).
+                                     // Bound into the receipt via metadata_hash.
+  string idempotency_key = 7;        // Optional; a retry with the same
+                                     // tenant+key returns the original receipt
+                                     // instead of sealing a duplicate.
+}
+
+message ExecutionReceipt {
+  string receipt_id = 1;             // UUIDv7 (time-sortable).
+  string tenant_id = 2;
+  string workflow_id = 3;
+  uint64 sequence_num = 4;           // Strictly monotonic per tenant+workflow, from 1.
+  bytes prev_receipt_hash = 5;       // 32 bytes; all-zero for sequence 1 (genesis).
+  bytes current_hash = 6;            // Canonical hash, see docs/ARCHITECTURE.md.
+  google.protobuf.Timestamp attested_at = 7;
+  string signer_key_id = 8;          // Key version for rotation.
+  bytes ed25519_signature = 9;       // Ed25519 over the domain-separated current_hash.
+  // Fields 10-13 make the receipt self-verifying. Without the payload
+  // commitments and metadata commitment inside the receipt, no third party
+  // could recompute current_hash — the original blueprint receipt could not
+  // be independently verified at all.
+  bytes input_payload_hash = 10;
+  bytes output_payload_hash = 11;
+  bytes metadata_hash = 12;
+  string idempotency_key = 13;
+}
+
+message VerifyRequest {
+  ExecutionReceipt receipt = 1;
+  bool include_merkle_proof = 2;
+}
+
+message VerifyResponse {
+  bool is_valid = 1;
+  string failure_reason = 2;
+  bytes merkle_root = 3;             // Root anchoring this receipt batch, if known.
+  repeated bytes merkle_path = 4;    // Inclusion proof siblings, leaf to root.
+  string receipt_id = 5;
+  uint64 sequence_num = 6;
+}
+
+message StreamAck {
+  string batch_id = 1;
+  uint64 accepted_count = 2;
+  bool backpressure_signal = 3;
+  uint64 rejected_count = 4;
+}
+/* * Copyright © 2026 Devin B. Royal. * All Rights Reserved. */
